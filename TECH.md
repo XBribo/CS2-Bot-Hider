@@ -4,7 +4,7 @@ CounterStrikeSharp plugins use the `bothider:api` capability. Install the native
 
 ## Plugin integration
 
-Reference the release's shared `BotHiderApi.dll`, not the provider. It is installed in `addons/counterstrikesharp/shared/BotHiderApi/`. Do not bundle a second copy in your plugin.
+Reference `BotHiderApi.dll` from the release. Set `Private` to `false` so your plugin uses the server's copy in `addons/counterstrikesharp/shared/BotHiderApi/`.
 
 ```xml
 <Reference Include="BotHiderApi">
@@ -52,11 +52,11 @@ Setters return `bool`. An accepted change may appear on the scoreboard later.
 | `SetPersonaName(slot, name)` | Normalizes to 31 UTF-8 bytes; rejects empty names. |
 | `SetCrosshairCode(slot, code)` | Empty string or `"0"` clears. |
 | `SetScoreboardFlair(slot, index)` | Accepts 0–65535; `0` clears. |
-| `SetBotAvatar(slot, pngPath)` | Queues a file read; `"0"` clears. See below. |
+| `SetBotAvatar(slot, pngPath)` | For a PNG, `true` means the read was queued. Pass `"0"` to clear the avatar. |
 | `SetIdentityMode(mode)` | `Player` requires the active server's change-level hook. Binding failure keeps bots in `Bot` mode. |
 | `SetNameSource(useBotInfo)` | New bots only: `true` uses the configured name; `false` uses the engine name. |
 
-**Avatars:** Use a PNG filename from `game/csgo/addons/avatars/` (≤16 KiB), or its full path. For file requests, `true` means queued, not applied. One read per slot can be pending. Call again after editing the file. An invalid file leaves the current override unchanged; disconnect or slot reuse discards a pending result. `HasBotAvatar` reports current state, not completion of a particular request.
+Pass the [avatar filename](README.md#custom-avatars) or its full path. Only one read can be pending per slot. An invalid PNG leaves the current avatar in place; disconnecting or reusing the slot discards the pending result. `HasBotAvatar` reports the current override, not whether a particular read finished.
 
 ## Build from source
 

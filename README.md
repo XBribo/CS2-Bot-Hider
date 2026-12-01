@@ -40,7 +40,7 @@ Edit [`config.json`](configs/addons/BotHider/config.json) in `game/csgo/addons/B
 | `fake_ping.enabled` | `true` | Show simulated ping; `fake_ping.min` and `max` set the range (20–90 ms by default) |
 | `commands.require_permissions` | `false` | Restrict commands to admins or players with `commands.permission` (default: `@bothider/admin`) |
 
-**Public servers:** enable `commands.require_permissions` before opening the server to players. Otherwise anyone can run the commands below. The server console and RCON keep access.
+On public servers, set `commands.require_permissions` to `true`; by default, any player can run these commands. The server console and RCON keep access.
 
 ## Commands
 
