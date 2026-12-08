@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" alt="License"></a>
 </p>
 
-[Quick Start](#quick-start) · [Configuration](#configuration) · [Commands](#commands) · [Customization](#customization) · [Developer Guide](TECH.md)
+[Docs](https://xbribo.github.io/docs/hider/) · [Quick Start](#quick-start) · [Configuration](#configuration) · [Commands](#commands) · [Customization](#customization)
 
 </div>
 

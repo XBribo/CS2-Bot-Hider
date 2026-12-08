@@ -5,6 +5,7 @@ param(
     [switch]$Linux,
     [switch]$CSharp,
     [switch]$Clean,
+    [switch]$SkipCsharp,
     [string]$Config = "Release",
     [string]$WslDistro = "Ubuntu-24.04",
     [string]$Generator = "Visual Studio 18 2026"
@@ -20,8 +21,9 @@ $Root = $PSScriptRoot
 $DistWin = Join-Path $Root "dist/windows"
 $DistLin = Join-Path $Root "dist/linux"
 
+if ($CSharp -and $SkipCsharp) { throw "-CSharp and -SkipCsharp cannot be combined." }
 if (-not ($Windows -or $Linux -or $CSharp)) {
-    $Windows = $true; $Linux = $true; $CSharp = $true
+    $Windows = $true; $Linux = $true
 }
 
 function Write-Step([string]$msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
@@ -105,34 +107,30 @@ function Build-CSharp {
 function Build-Dist([string]$packageRoot, [string]$csharpOut, [string]$destRoot) {
     if (Test-Path $destRoot) { Remove-Item -Recurse -Force $destRoot }
     New-Item -ItemType Directory -Force $destRoot | Out-Null
-    if ($packageRoot) {
-        Copy-Item -Recurse -Force "$packageRoot/addons" $destRoot
-    }
-    if ($csharpOut) {
-        $cssDir = Join-Path $destRoot "addons/counterstrikesharp"
-        $plugDir = Join-Path $cssDir "plugins/BotHiderImpl"
-        $sharedDir = Join-Path $cssDir "shared"
-        $apiDir = Join-Path $sharedDir "BotHiderApi"
-        New-Item -ItemType Directory -Force $plugDir | Out-Null
-        New-Item -ItemType Directory -Force $apiDir | Out-Null
-        Get-ChildItem "$csharpOut/BotHiderImpl.*" -File |
-        Copy-Item -Destination $plugDir -Force
-        Get-ChildItem "$csharpOut/BotHiderApi.*" -File |
-        Copy-Item -Destination $apiDir -Force
-        if (Test-Path "$csharpOut/shared") {
-            Copy-Item -Recurse -Force "$csharpOut/shared/*" $sharedDir
-        }
+    Copy-Item -Recurse -Force "$packageRoot/addons" $destRoot
+    if (-not $csharpOut) { return }
+    $cssDir = Join-Path $destRoot "addons/counterstrikesharp"
+    $plugDir = Join-Path $cssDir "plugins/BotHiderImpl"
+    $sharedDir = Join-Path $cssDir "shared"
+    $apiDir = Join-Path $sharedDir "BotHiderApi"
+    New-Item -ItemType Directory -Force $plugDir | Out-Null
+    New-Item -ItemType Directory -Force $apiDir | Out-Null
+    Get-ChildItem "$csharpOut/BotHiderImpl.*" -File |
+    Copy-Item -Destination $plugDir -Force
+    Get-ChildItem "$csharpOut/BotHiderApi.*" -File |
+    Copy-Item -Destination $apiDir -Force
+    if (Test-Path "$csharpOut/shared") {
+        Copy-Item -Recurse -Force "$csharpOut/shared/*" $sharedDir
     }
     Write-Ok "assembled $((Resolve-Path $destRoot).Path)"
 }
 
 # --- Main ----------------------------------------------------------------
-$winPkg = $null; $linPkg = $null; $csOut = $null
+$winPkg = $null; $linPkg = $null
 if ($Windows) { $winPkg = Build-Windows }
 if ($Linux) { $linPkg = Build-Linux }
-if ($CSharp -or $Windows) { $csOut = Build-CSharp }
+$csOut = if (-not $SkipCsharp) { Build-CSharp }
 
-Write-Step "Dist"
 if ($Windows) { Build-Dist $winPkg $csOut $DistWin }
 if ($Linux) { Build-Dist $linPkg $csOut $DistLin }
 
