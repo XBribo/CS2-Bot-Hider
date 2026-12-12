@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(BotHider VERSION 0.7.2 LANGUAGES CXX)
+project(BotHider VERSION 0.7.3 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_subdirectory(src/core/cs2_sdk)
