@@ -4,42 +4,19 @@
 #include "entity_access.h"
 #include "identity_hooks.h"
 #include "offsets.h"
-#include <cs2_sdk/memory_module.h>
-#include <cstdio>
-#include <string>
+
 namespace cs2bh::gamedata {
 bool Prepare(char* error, size_t maxlen)
 {
-    const std::string gamedataPath = cs2_sdk::gameconfig::ComputePath();
-    nlohmann::json gamedata;
-    if (!cs2_sdk::gameconfig::LoadGamedata(gamedataPath.c_str(), gamedata, error, maxlen))
+    const auto gamedata = cs2_sdk::gameconfig::LoadServerGamedata(error, maxlen);
+    if (!gamedata || !offsets::LoadFromGamedata(gamedata->data, error, maxlen)) return false;
+    if (offsets::g_vtableSlotClientSetName < 0)
     {
-        BH_LOG_ERROR("%s", error);
-        return false;
+        BH_LOG_WARN("name writes disabled: SetName vtable slot missing");
     }
-    else
-    {
-        if (!offsets::LoadFromGamedata(gamedata, error, maxlen))
-        {
-            BH_LOG_ERROR("%s", error);
-            return false;
-        }
-        if (offsets::g_vtableSlotClientSetName < 0)
-        {
-            BH_LOG_WARN("name writes disabled: SetName vtable slot missing");
-        }
 
-        cs2_sdk::modules::Initialize();
-        if (!cs2_sdk::modules::server || !cs2_sdk::modules::server->Code())
-        {
-            std::snprintf(error, maxlen, "server code unavailable");
-            BH_LOG_ERROR("%s", error);
-            return false;
-        }
-        const cs2_sdk::modules::ModuleInfo& serverModule = cs2_sdk::modules::server->Code();
-        entity_access::ResolveUtilRemoveAndEntSys(gamedata, serverModule);
-        identity_hooks::PrepareAll(gamedata, serverModule);
-    }
+    entity_access::ResolveUtilRemoveAndEntSys(gamedata->data, gamedata->serverCode);
+    identity_hooks::PrepareAll(gamedata->data, gamedata->serverCode);
     return true;
 }
 } // namespace cs2bh::gamedata

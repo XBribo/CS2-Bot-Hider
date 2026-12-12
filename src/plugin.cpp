@@ -17,7 +17,6 @@
 #include "playerslot.h"
 #include "steam/steamtypes.h"
 #include "offsets.h"
-#include <cs2_sdk/memory_module.h>
 #include <cs2_sdk/schema.h>
 #include "core/config.h"
 #include "core/interfaces.h"
@@ -152,6 +151,16 @@ void HiderPlugin::OnLevelShutdown()
     BH_LOG_DEBUG("level shutdown");
 }
 
+namespace {
+void ResetBindings()
+{
+    avatar::SetStringTableContainer(nullptr);
+    entity_access::Reset();
+    cs2_sdk::schema::Reset();
+    g_pCVar = nullptr;
+}
+} // namespace
+
 // Resolve interfaces and install plugin modules.
 bool HiderPlugin::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxlen, bool late)
 {
@@ -165,20 +174,19 @@ bool HiderPlugin::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxlen, b
     if (!interfaces::Init(ismm, error, maxlen)) return false;
     if (!log::Init(g_SMAPI->GetBaseDir(), "BotHider", error, maxlen)) return false;
 
+    const auto fail = [error, maxlen]() {
+        BH_LOG_ERROR("Load failed: %s", error && maxlen ? error : "unknown error");
+        ResetBindings();
+        log::Close();
+        return false;
+    };
     if (!KHook::__exported__khook)
     {
         std::snprintf(error, maxlen, "KHook export unavailable");
-        BH_LOG_ERROR("%s", error);
-        log::Close();
-        return false;
+        return fail();
     }
 
-    if (!offsets::LoadFromSchema(error, maxlen))
-    {
-        cs2_sdk::schema::Reset();
-        log::Close();
-        return false;
-    }
+    if (!offsets::LoadFromSchema(error, maxlen)) return fail();
 
     const auto settings = config::Load(g_SMAPI->GetBaseDir());
     Manager().ConfigureFakePing(settings.fakePingEnabled, settings.fakePingMin, settings.fakePingMax);
@@ -191,14 +199,7 @@ bool HiderPlugin::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxlen, b
         BH_LOG_WARN("avatars disabled: string tables unavailable");
     }
 
-    if (!gamedata::Prepare(error, maxlen))
-    {
-        avatar::SetStringTableContainer(nullptr);
-        entity_access::Reset();
-        cs2_sdk::schema::Reset();
-        log::Close();
-        return false;
-    }
+    if (!gamedata::Prepare(error, maxlen)) return fail();
 
     g_pCVar = g_icvar;
 
@@ -206,13 +207,8 @@ bool HiderPlugin::Load(PluginId id, ISmmAPI* ismm, char* error, size_t maxlen, b
 
     if (!settings.botMode && !identity_hooks::CanEnableDisguise(error, maxlen))
     {
-        BH_LOG_ERROR("%s", error);
         identity_hooks::Remove();
-        avatar::SetStringTableContainer(nullptr);
-        entity_access::Reset();
-        cs2_sdk::schema::Reset();
-        log::Close();
-        return false;
+        return fail();
     }
     Manager().Init();
     const struct
@@ -329,9 +325,7 @@ bool HiderPlugin::Unload(char* error, size_t maxlen)
     avatar::ProcessOverrides();
     avatar::ResetRuntime();
     Manager().Shutdown();
-    avatar::SetStringTableContainer(nullptr);
-    entity_access::Reset();
-    cs2_sdk::schema::Reset();
+    ResetBindings();
     BH_LOG_INFO("Unloaded");
     log::Close();
     return true;
