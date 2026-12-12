@@ -320,7 +320,7 @@ bool HiderPlugin::Unload(char* error, size_t maxlen)
     }
     Manager().BeginShutdown();
     m_hookedGameServer = nullptr;
-    identity_runtime::RestoreManagedClientsForEngineTeardown();
+    identity_runtime::RestoreManagedClientsForEngineTeardown(true);
     identity_state::ReleaseAll();
     avatar::ProcessOverrides();
     avatar::ResetRuntime();

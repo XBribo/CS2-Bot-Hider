@@ -50,12 +50,11 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
 
     private readonly int _threadId = Environment.CurrentManagedThreadId;
     private readonly string _avatarDirectory;
-    private readonly (ulong Incarnation, Task<byte[]>? Read)[] _avatarReads = new (ulong, Task<byte[]>?)[MaxSlots];
-    private readonly Action<int, string, ulong>? _onVisibleName;
-    private readonly Action<int, ulong>? _onSteamId;
-    private readonly Action<int, uint, ulong>? _onScoreboardFlair;
-    private readonly Action<int, string, ulong>? _onCrosshairCode;
+    private readonly (ulong Incarnation, Task<AvatarResult>? Read)[] _avatarReads = new (ulong, Task<AvatarResult>?)[MaxSlots];
+    private readonly Action<int, ulong> _onPresentationChanged;
     private bool _disposed;
+
+    private readonly record struct AvatarResult(byte[]? Data, string? Error);
 
     private static class Imports
     {
@@ -92,17 +91,10 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
         internal static extern int SetNameSource(int useBotInfo);
     }
 
-    public BridgeClient(nint module, string avatarDirectory,
-                        Action<int, string, ulong>? onVisibleName = null,
-                        Action<int, ulong>? onSteamId = null,
-                        Action<int, uint, ulong>? onScoreboardFlair = null,
-                        Action<int, string, ulong>? onCrosshairCode = null)
+    public BridgeClient(nint module, string avatarDirectory, Action<int, ulong> onPresentationChanged)
     {
         _avatarDirectory = avatarDirectory;
-        _onVisibleName = onVisibleName;
-        _onSteamId = onSteamId;
-        _onScoreboardFlair = onScoreboardFlair;
-        _onCrosshairCode = onCrosshairCode;
+        _onPresentationChanged = onPresentationChanged;
         Imports.Library = module; // Borrowed from Metamod while attached.
         if (Imports.Attach() == 0) throw new InvalidOperationException("BH_Attach rejected");
     }
@@ -160,7 +152,7 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
     public bool SetBotSteamId(int slot, ulong steamId64)
     {
         if (!ReadSlot(slot, out var s) || Imports.SetSteamId(slot, s.Incarnation, steamId64) == 0) return false;
-        _onSteamId?.Invoke(slot, s.Incarnation);
+        _onPresentationChanged(slot, s.Incarnation);
         return true;
     }
 
@@ -171,7 +163,7 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes(normalized);
         fixed (byte* text = bytes)
             if (Imports.SetName(slot, s.Incarnation, text, bytes.Length) == 0) return false;
-        _onVisibleName?.Invoke(slot, GetPersonaName(slot), s.Incarnation);
+        _onPresentationChanged(slot, s.Incarnation);
         return true;
     }
 
@@ -181,14 +173,14 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
         byte[] terminated = Encoding.UTF8.GetBytes((code == "0" ? string.Empty : code) + '\0');
         fixed (byte* text = terminated)
             if (Imports.SetCrosshair(slot, s.Incarnation, text, terminated.Length - 1) == 0) return false;
-        _onCrosshairCode?.Invoke(slot, GetCrosshairCode(slot), s.Incarnation);
+        _onPresentationChanged(slot, s.Incarnation);
         return true;
     }
 
     public bool SetScoreboardFlair(int slot, uint itemDefIndex)
     {
         if (!ReadSlot(slot, out var s) || Imports.SetFlair(slot, s.Incarnation, itemDefIndex) == 0) return false;
-        _onScoreboardFlair?.Invoke(slot, itemDefIndex, s.Incarnation);
+        _onPresentationChanged(slot, s.Incarnation);
         return true;
     }
 
@@ -212,8 +204,9 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
         }
         if (pngPath == "0")
         {
-            _avatarReads[slot].Incarnation = 0; // Ignore the pending result.
-            return Imports.SetAvatar(slot, s.Incarnation, null, 0) != 0;
+            if (Imports.SetAvatar(slot, s.Incarnation, null, 0) == 0) return false;
+            _avatarReads[slot] = default;
+            return true;
         }
         var name = Path.GetFileName(pngPath);
         var directory = Path.GetDirectoryName(pngPath);
@@ -225,13 +218,18 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
             error = "expected a PNG in addons/avatars";
             return false;
         }
-        if (_avatarReads[slot].Read != null)
+        if (_avatarReads[slot].Incarnation == s.Incarnation)
         {
             error = "avatar read pending";
             return false;
         }
         var path = Path.Combine(_avatarDirectory, name);
-        _avatarReads[slot] = (s.Incarnation, Task.Run(() => ReadAvatar(path)));
+        // Superseded tasks never publish results or leave unobserved I/O errors.
+        _avatarReads[slot] = (s.Incarnation, Task.Run(() =>
+        {
+            try { return new AvatarResult(ReadAvatar(path), null); }
+            catch (Exception ex) { return new AvatarResult(null, ex.Message); }
+        }));
         return true;
     }
 
@@ -262,11 +260,10 @@ internal sealed unsafe class BridgeClient : IBotHiderApi, IDisposable
             var (incarnation, read) = _avatarReads[slot];
             if (read == null || !read.IsCompleted) continue;
             _avatarReads[slot] = default;
-            string? error = read.Exception?.GetBaseException().Message;
-            if (!ReadSlot(slot, out var s) || s.Incarnation != incarnation || incarnation == 0) continue;
-            if (error == null)
+            if (!ReadSlot(slot, out var s) || s.Incarnation != incarnation) continue;
+            var (bytes, error) = read.Result;
+            if (bytes != null)
             {
-                var bytes = read.Result;
                 fixed (byte* data = bytes)
                     if (Imports.SetAvatar(slot, incarnation, data, bytes.Length) != 0) continue;
                 error = "invalid PNG";

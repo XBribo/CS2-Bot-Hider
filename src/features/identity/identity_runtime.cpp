@@ -1,4 +1,5 @@
 #include "core/log.h"
+#include <cs2_sdk/schema.h>
 #include "identity_runtime.h"
 
 #include "ISmmPlugin.h"
@@ -169,23 +170,47 @@ void SetControllerFakeClientFlag(void* client, bool fakeClient)
     }
 }
 
-void RestoreClientIdentity(void* client)
+void RestoreClientIdentity(void* client, uint64_t expectedSteamId)
 {
     ssc::SetFakePlayer(client);
     SetControllerFakeClientFlag(client, true);
-    ssc::WriteSteamId(client, 0);
+    uint64_t current;
+    std::memcpy(&current, static_cast<unsigned char*>(client) + ssc::g_steamIdOffset, sizeof(current));
+    if (!expectedSteamId || current == expectedSteamId) ssc::WriteSteamId(client, 0);
 }
 
 // Restore bot identity before teardown.
-int RestoreManagedClientsForEngineTeardown()
+int RestoreManagedClientsForEngineTeardown(bool unloading)
 {
+    const int steamIdOffset = unloading ? cs2_sdk::schema::GetFieldOffset("CBasePlayerController", "m_steamID") : -1;
     int restored = 0;
     for (int slot : Manager().ManagedSlots())
     {
         void* client = entity_access::ResolveClientBySlot(slot);
         if (!client) continue;
 
-        RestoreClientIdentity(client);
+        const auto sid = unloading ? Manager().GetSyntheticSid(slot) : 0;
+        RestoreClientIdentity(client, sid);
+        if (unloading)
+        {
+            const auto& original = identity_state::OriginalSlotName(slot);
+            const char* current = ssc::ReadName(client);
+            if (current && !original.empty() && original != current && Manager().GetSlotName(slot) == current)
+                entity_access::SetEngineName(client, original.c_str());
+
+            auto* controller = static_cast<unsigned char*>(entity_access::ResolveClientController(client));
+            if (steamIdOffset >= 0 && !entity_access::IsEntityBeingDeleted(controller))
+            {
+                uint64_t controllerId;
+                std::memcpy(&controllerId, controller + steamIdOffset, sizeof(controllerId));
+                if (controllerId == sid)
+                {
+                    std::memset(controller + steamIdOffset, 0, sizeof(sid));
+                    entity_access::MarkEntityFieldChanged(controller, static_cast<unsigned int>(steamIdOffset));
+                }
+            }
+            entity_access::RefreshClientUserInfo(slot);
+        }
         ++restored;
     }
     return restored;

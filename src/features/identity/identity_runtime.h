@@ -24,10 +24,10 @@ bool CollectOccupiedSteamIds(int slot, std::unordered_set<uint64_t>& occupied);
 // Sync the controller's fake-client bit.
 void SetControllerFakeClientFlag(void* client, bool fakeClient);
 
-void RestoreClientIdentity(void* client);
+void RestoreClientIdentity(void* client, uint64_t expectedSteamId = 0);
 
 // Restore bot identity before teardown.
-int RestoreManagedClientsForEngineTeardown();
+int RestoreManagedClientsForEngineTeardown(bool unloading = false);
 
 // Queue identity-checked controller removal.
 bool QueueControllerRemovalForClient(void* client, int slot);
