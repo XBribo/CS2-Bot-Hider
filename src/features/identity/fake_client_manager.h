@@ -5,12 +5,32 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <mutex>
 #include <string>
 #include <vector>
 
 namespace cs2bh {
+
+// Iterate a membership snapshot in slot order, even when the current slot is released.
+struct SlotMask
+{
+    static_assert(bridge::kMaxSlots <= 64);
+    uint64_t bits = 0;
+
+    struct Iterator
+    {
+        uint64_t remaining;
+        int operator*() const { return std::countr_zero(remaining); }
+        void operator++() { remaining &= remaining - 1; }
+        bool operator!=(Iterator other) const { return remaining != other.remaining; }
+    };
+
+    Iterator begin() const { return { bits }; }
+    Iterator end() const { return { 0 }; }
+    void Add(int slot) { bits |= uint64_t{ 1 } << slot; }
+};
 
 // Slot mutations and snapshots run on the game thread.
 class FakeClientManager
@@ -49,7 +69,7 @@ class FakeClientManager
 
     void OnTick();
 
-    // Check slot ownership.
+    SlotMask ManagedSlots() const { return { m_managedSlots.load(std::memory_order_acquire) }; }
     bool IsManaged(int slot) const;
 
     uint64_t GetSyntheticSid(int slot) const;
@@ -65,6 +85,10 @@ class FakeClientManager
     void UpdateScoreboardFlair(int slot, uint32_t flair);
     void SetAvatarRequest(int slot, const unsigned char* data, uint32_t length);
     const AvatarRequest& GetAvatarRequest(int slot) const { return m_slots[slot].avatar; }
+    // Pending work includes cleanup for slots that are no longer managed.
+    void QueueAvatar(int slot) { m_pendingAvatars.Add(slot); }
+    SlotMask TakePendingAvatars();
+    void ResetAvatarStates();
     void PublishAvatarState(int slot, bool applied, uint64_t steamId);
 
     void PublishSignature(const char* name, const void* addr);
@@ -84,8 +108,8 @@ class FakeClientManager
 
     mutable std::mutex m_mutex;
     // Publish membership without locking readers or exposing mutable slot data.
-    static_assert(bridge::kMaxSlots <= 64);
     std::atomic<uint64_t> m_managedSlots{ 0 };
+    SlotMask m_pendingAvatars;
     std::array<ManagedSlot, bridge::kMaxSlots> m_slots{};
     std::array<bridge::Signature, bridge::kMaxSigs> m_signatures{};
     uint64_t m_rngState = 0;

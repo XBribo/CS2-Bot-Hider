@@ -49,9 +49,8 @@ bool IsManagedBotController(void* controller)
 {
     if (!controller) return false;
 
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : Manager().ManagedSlots())
     {
-        if (!Manager().IsManaged(slot)) continue;
         void* client = entity_access::ResolveClientBySlot(slot);
         if (entity_access::ResolveClientController(client) != controller || entity_access::IsEntityBeingDeleted(controller)) continue;
 
@@ -64,9 +63,8 @@ bool IsManagedBotController(void* controller)
 void ApplyBotFlagOverride(std::vector<entity_access::PawnRef>& modified)
 {
     modified.reserve(bridge::kMaxSlots);
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : Manager().ManagedSlots())
     {
-        if (!Manager().IsManaged(slot)) continue;
         const auto pawn = entity_access::ResolveClientPawn(entity_access::ResolveClientBySlot(slot));
         if (!pawn.instance) continue;
         auto* flags = reinterpret_cast<uint32_t*>(reinterpret_cast<unsigned char*>(pawn.instance) + offsets::g_baseEntityFlagsOffset);
@@ -97,8 +95,9 @@ namespace identity_runtime {
 // Update bot flags and preserve the managed SteamID.
 void ApplyManagedDisguise(bool disguised)
 {
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : Manager().ManagedSlots())
     {
+        // RefreshClientUserInfo can re-enter the engine and release another slot.
         if (!Manager().IsManaged(slot)) continue;
         void* client = entity_access::ResolveClientBySlot(slot);
         if (!client) continue;
@@ -139,9 +138,9 @@ bool CollectOccupiedSteamIds(int slot, std::unordered_set<uint64_t>& occupied)
         std::memcpy(&otherSteamId, static_cast<const unsigned char*>(client) + ssc::g_steamIdOffset, sizeof(otherSteamId));
         if (otherSteamId) occupied.insert(otherSteamId);
     }
-    for (int otherSlot = 0; otherSlot < bridge::kMaxSlots; ++otherSlot)
+    for (int otherSlot : Manager().ManagedSlots())
     {
-        if (otherSlot != slot && Manager().IsManaged(otherSlot)) occupied.insert(Manager().GetSyntheticSid(otherSlot));
+        if (otherSlot != slot) occupied.insert(Manager().GetSyntheticSid(otherSlot));
     }
     return true;
 }
@@ -181,9 +180,8 @@ void RestoreClientIdentity(void* client)
 int RestoreManagedClientsForEngineTeardown()
 {
     int restored = 0;
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : Manager().ManagedSlots())
     {
-        if (!Manager().IsManaged(slot)) continue;
         void* client = entity_access::ResolveClientBySlot(slot);
         if (!client) continue;
 

@@ -43,9 +43,8 @@ bool IsBotAddCommand(const char* name)
 int FindManagedSlotByPersonaName(const char* name)
 {
     if (!name || !name[0]) return -1;
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : Manager().ManagedSlots())
     {
-        if (!Manager().IsManaged(slot)) continue;
         if (Manager().GetSlotName(slot) == name) return slot;
     }
     return -1;
@@ -60,9 +59,8 @@ int FindManagedSlotByUserId(const char* value)
     const long userId = std::strtol(value, &end, 10);
     if (!end || end == value || end[0] != '\0' || userId < 0 || userId > UINT16_MAX) return -1;
 
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : Manager().ManagedSlots())
     {
-        if (!Manager().IsManaged(slot)) continue;
         void* client = entity_access::ResolveClientBySlot(slot);
         if (!client) continue;
         const auto* raw = reinterpret_cast<const unsigned char*>(client);
@@ -229,27 +227,15 @@ KHook::Return<void> HiderPlugin::HookGameFramePost(IServerGameDLL*, bool simulat
     if (!simulating) return { KHook::Action::Ignore };
 
     identity_runtime::DrainPendingControllerRemovals();
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    const bool resetIdle = (++m_tickCounter & 63U) == 0U;
+    auto& manager = Manager();
+    for (int slot : manager.ManagedSlots())
     {
-        if (!Manager().IsManaged(slot)) continue;
         void* client = entity_access::ResolveClientBySlot(slot);
-        if (client)
-        {
-            identity_runtime::ReleaseManagedHltvSlot(slot, client);
-        }
+        if (!client || identity_runtime::ReleaseManagedHltvSlot(slot, client)) continue;
+        if (resetIdle && manager.IsManaged(slot)) entity_access::ResetIdleTimerForClient(client);
     }
-    Manager().OnTick();
-
-    if ((++m_tickCounter & 63U) == 0U)
-    {
-        for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
-        {
-            if (!Manager().IsManaged(slot)) continue;
-            void* client = entity_access::ResolveClientBySlot(slot);
-            if (client) entity_access::ResetIdleTimerForClient(client);
-        }
-    }
-
+    manager.OnTick();
     avatar::ProcessOverrides();
     return { KHook::Action::Ignore };
 }

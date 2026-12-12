@@ -23,7 +23,6 @@ struct AvatarRuntimeState
     uint32_t sequence = 0xFFFFFFFFU;
     uint64_t steamId = 0;
     uint64_t appliedSteamId = 0;
-    bool processed = false;
     bool failureLogged = false;
     std::chrono::steady_clock::time_point retryAt{};
 };
@@ -143,8 +142,7 @@ void ResetRuntime()
 {
     g_avatarStates.fill(AvatarRuntimeState{});
     g_lastAvatarTable = nullptr;
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
-        Manager().PublishAvatarState(slot, false, 0);
+    Manager().ResetAvatarStates();
 }
 
 // Apply pending avatars on the game thread.
@@ -156,36 +154,38 @@ void ProcessOverrides()
 
     if (table != g_lastAvatarTable)
     {
-        g_avatarStates.fill(AvatarRuntimeState{});
+        ResetRuntime();
         g_lastAvatarTable = table;
-        for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
-            Manager().PublishAvatarState(slot, false, 0);
     }
 
+    auto& manager = Manager();
+    const auto pending = manager.TakePendingAvatars();
+    if (!pending.bits) return;
     const auto now = std::chrono::steady_clock::now();
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : pending)
     {
-        const auto& request = Manager().GetAvatarRequest(slot);
-        const uint32_t sequence = request.sequence;
-        const uint32_t length = request.length;
-        const uint64_t incarnation = request.incarnation;
-
-        AvatarRuntimeState& state = g_avatarStates[slot];
-        bool currentRequest = Manager().IsManaged(slot) && length > 0 && incarnation != 0 && incarnation == Manager().GetIncarnation(slot);
-        uint64_t steamId = currentRequest ? Manager().GetSyntheticSid(slot) : 0;
-        if (state.sequence != sequence || state.steamId != steamId)
+        const auto& request = manager.GetAvatarRequest(slot);
+        const auto& owner = manager.Slot(slot);
+        const bool current = owner.managed && request.length && request.incarnation == owner.incarnation;
+        const uint64_t steamId = current ? owner.steamId : 0;
+        auto& state = g_avatarStates[slot];
+        if (state.sequence != request.sequence || state.steamId != steamId)
         {
-            state.sequence = sequence;
+            state.sequence = request.sequence;
             state.steamId = steamId;
-            state.processed = false;
             state.failureLogged = false;
             state.retryAt = {};
         }
-        if (state.processed || now < state.retryAt) continue;
+        if (now < state.retryAt)
+        {
+            manager.QueueAvatar(slot);
+            continue;
+        }
 
-        Manager().PublishAvatarState(slot, false, 0);
+        manager.PublishAvatarState(slot, false, 0);
         char avatarError[128]{};
         const auto retry = [&] {
+            manager.QueueAvatar(slot);
             state.retryAt = now + std::chrono::seconds(1);
             if (!state.failureLogged)
             {
@@ -203,11 +203,7 @@ void ProcessOverrides()
             }
             state.appliedSteamId = 0;
         }
-        if (steamId == 0)
-        {
-            state.processed = true;
-            continue;
-        }
+        if (steamId == 0) continue;
         if (!EnsureReliableAvatarData(avatarError, sizeof(avatarError)))
         {
             retry();
@@ -225,8 +221,7 @@ void ProcessOverrides()
         for (auto& previous : g_avatarStates)
             if (previous.appliedSteamId == steamId) previous.appliedSteamId = 0;
         state.appliedSteamId = steamId;
-        state.processed = true;
-        Manager().PublishAvatarState(slot, true, steamId);
+        manager.PublishAvatarState(slot, true, steamId);
         BH_LOG_DEBUG("avatar applied slot=%d sid=%llu bytes=%u index=%d", slot, steamId, request.length, index);
     }
 }

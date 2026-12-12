@@ -40,11 +40,10 @@ int g_pickNewTeamsOnResetOffset = -1;
 std::recursive_mutex g_packEntitiesMutex;
 thread_local uint32_t g_packEntitiesDepth = 0;
 thread_local uint32_t g_hookDepth = 0;
-std::array<bool, 64> g_identityResolveWarned{};
+std::array<bool, bridge::kMaxSlots> g_identityResolveWarned{};
 
 struct BotIdentitySnapshot
 {
-    int slot = -1;
     void* client = nullptr;
     void* controller = nullptr;
     uint32_t handle = 0xFFFFFFFF;
@@ -64,17 +63,15 @@ class ScopedBotIdentityRestore
     ~ScopedBotIdentityRestore() { Restore(); }
 
   private:
-    std::array<BotIdentitySnapshot, 64> m_snapshots{};
+    std::array<BotIdentitySnapshot, bridge::kMaxSlots> m_snapshots{};
+    const SlotMask m_captured = Manager().ManagedSlots();
     bool m_markNetworkChanges = true;
 
     void Capture()
     {
-        for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+        for (int slot : m_captured)
         {
-            if (!Manager().IsManaged(slot)) continue;
-
             auto& snapshot = m_snapshots[slot];
-            snapshot.slot = slot;
             snapshot.client = entity_access::ResolveClientBySlot(slot);
             if (!snapshot.client)
             {
@@ -133,15 +130,15 @@ class ScopedBotIdentityRestore
 
     void Restore()
     {
-        for (const auto& snapshot : m_snapshots)
+        for (int slot : m_captured)
         {
-            if (!snapshot.client) continue;
-            if (!Manager().IsManaged(snapshot.slot)) continue;
+            const auto& snapshot = m_snapshots[slot];
+            if (!snapshot.client || !Manager().IsManaged(slot)) continue;
 
-            void* currentClient = entity_access::ResolveClientBySlot(snapshot.slot);
+            void* currentClient = entity_access::ResolveClientBySlot(slot);
             if (currentClient != snapshot.client)
             {
-                BH_LOG_WARN("identity restore skipped slot=%d: client rebound", snapshot.slot);
+                BH_LOG_WARN("identity restore skipped slot=%d: client rebound", slot);
                 continue;
             }
 
@@ -149,7 +146,7 @@ class ScopedBotIdentityRestore
             const uint16_t currentUserId = *reinterpret_cast<uint16_t*>(raw + ssc::g_userIdOffset);
             if (currentUserId != snapshot.userId)
             {
-                BH_LOG_WARN("identity restore skipped slot=%d: userid=%u->%u", snapshot.slot, static_cast<unsigned int>(snapshot.userId),
+                BH_LOG_WARN("identity restore skipped slot=%d: userid=%u->%u", slot, static_cast<unsigned int>(snapshot.userId),
                             static_cast<unsigned int>(currentUserId));
                 continue;
             }
@@ -162,7 +159,7 @@ class ScopedBotIdentityRestore
             void* controller = entity_access::ResolveClientController(currentClient);
             if (controller != snapshot.controller || !entity_access::MatchesLiveHandle(controller, snapshot.handle))
             {
-                BH_LOG_WARN("identity restore skipped slot=%d userid=%u: controller rebound", snapshot.slot,
+                BH_LOG_WARN("identity restore skipped slot=%d userid=%u: controller rebound", slot,
                             static_cast<unsigned int>(snapshot.userId));
                 continue;
             }

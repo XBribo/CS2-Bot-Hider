@@ -1,6 +1,5 @@
 #include "fake_client_manager.h"
 
-#include <bit>
 #include <chrono>
 #include <cstring>
 #include <utility>
@@ -45,6 +44,7 @@ void FakeClientManager::Init()
     std::lock_guard<std::mutex> g(m_mutex);
     g_bridgeThread = true;
     m_slots = {};
+    m_pendingAvatars = {};
     m_managedSlots.store(0, std::memory_order_release);
     m_signatures = {};
     m_signatureCount = 0;
@@ -59,6 +59,7 @@ void FakeClientManager::Shutdown()
     std::lock_guard<std::mutex> g(m_mutex);
     m_ready = false;
     m_slots = {};
+    m_pendingAvatars = {};
     m_managedSlots.store(0, std::memory_order_release);
 }
 
@@ -105,6 +106,7 @@ void FakeClientManager::AdoptSlot(int slot,
 void FakeClientManager::ClearSlot(int slot)
 {
     auto& s = m_slots[slot];
+    if (s.avatar.length) QueueAvatar(slot);
     s.snapshot = {};
     s.display.Reset();
     const auto sequence = s.avatar.sequence + 1;
@@ -122,7 +124,7 @@ void FakeClientManager::ReleaseSlot(int slot)
 void FakeClientManager::ReleaseAll()
 {
     std::lock_guard<std::mutex> g(m_mutex);
-    for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
+    for (int slot : ManagedSlots())
         ClearSlot(slot);
     m_managedSlots.store(0, std::memory_order_release);
 }
@@ -131,9 +133,9 @@ void FakeClientManager::OnTick()
 {
     std::lock_guard<std::mutex> g(m_mutex);
     if (!m_fakePingEnabled) return;
-    for (auto slots = m_managedSlots.load(std::memory_order_relaxed); slots; slots &= slots - 1)
+    for (int slot : ManagedSlots())
     {
-        auto& s = m_slots[std::countr_zero(slots)];
+        auto& s = m_slots[slot];
         s.display.RecordSample(s.jitter.NextSample());
         const int produced = s.display.MaybeProduce();
         if (produced >= 0) s.snapshot.ping = produced;
@@ -154,7 +156,9 @@ uint64_t FakeClientManager::GetSyntheticSid(int slot) const
 void FakeClientManager::SetSyntheticSid(int slot, uint64_t sid)
 {
     std::lock_guard<std::mutex> g(m_mutex);
-    m_slots[slot].snapshot.steamId = sid;
+    auto& s = m_slots[slot];
+    if (s.avatar.length && s.snapshot.steamId != sid) QueueAvatar(slot);
+    s.snapshot.steamId = sid;
 }
 
 std::string FakeClientManager::GetSlotName(int slot) const
@@ -186,6 +190,19 @@ void FakeClientManager::SetAvatarRequest(int slot, const unsigned char* data, ui
     ++s.avatar.sequence;
     s.snapshot.avatarLength = length;
     PublishAvatarState(slot, false, 0);
+    QueueAvatar(slot);
+}
+
+SlotMask FakeClientManager::TakePendingAvatars() { return std::exchange(m_pendingAvatars, {}); }
+
+void FakeClientManager::ResetAvatarStates()
+{
+    m_pendingAvatars = {};
+    for (int slot : ManagedSlots())
+    {
+        PublishAvatarState(slot, false, 0);
+        if (m_slots[slot].avatar.length) QueueAvatar(slot);
+    }
 }
 
 void FakeClientManager::PublishAvatarState(int slot, bool applied, uint64_t steamId)
