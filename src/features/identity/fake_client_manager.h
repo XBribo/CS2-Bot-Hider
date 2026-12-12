@@ -2,10 +2,10 @@
 
 #include "bridge.h"
 #include "ping_display.h"
+#include <cs2_sdk/slot_mask.h>
 
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -13,24 +13,8 @@
 
 namespace cs2bh {
 
-// Iterate a membership snapshot in slot order, even when the current slot is released.
-struct SlotMask
-{
-    static_assert(bridge::kMaxSlots <= 64);
-    uint64_t bits = 0;
-
-    struct Iterator
-    {
-        uint64_t remaining;
-        int operator*() const { return std::countr_zero(remaining); }
-        void operator++() { remaining &= remaining - 1; }
-        bool operator!=(Iterator other) const { return remaining != other.remaining; }
-    };
-
-    Iterator begin() const { return { bits }; }
-    Iterator end() const { return { 0 }; }
-    void Add(int slot) { bits |= uint64_t{ 1 } << slot; }
-};
+using cs2_sdk::SlotMask;
+static_assert(bridge::kMaxSlots <= SlotMask::kCapacity);
 
 // Slot mutations and snapshots run on the game thread.
 class FakeClientManager
