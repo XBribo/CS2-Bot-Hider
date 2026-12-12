@@ -1,5 +1,6 @@
 #include "fake_client_manager.h"
 
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <utility>
@@ -44,6 +45,7 @@ void FakeClientManager::Init()
     std::lock_guard<std::mutex> g(m_mutex);
     g_bridgeThread = true;
     m_slots = {};
+    m_managedSlots.store(0, std::memory_order_release);
     m_signatures = {};
     m_signatureCount = 0;
     m_rngState = static_cast<uint64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count());
@@ -57,6 +59,7 @@ void FakeClientManager::Shutdown()
     std::lock_guard<std::mutex> g(m_mutex);
     m_ready = false;
     m_slots = {};
+    m_managedSlots.store(0, std::memory_order_release);
 }
 
 bool FakeClientManager::IsReady() const { return g_bridgeThread && m_ready; }
@@ -96,6 +99,7 @@ void FakeClientManager::AdoptSlot(int slot,
     CopyText(state.baseName, name);
     CopyText(state.crosshair, crosshairCode);
     CopyText(state.clanTag, clanTag);
+    m_managedSlots.fetch_or(uint64_t{ 1 } << slot, std::memory_order_release);
 }
 
 void FakeClientManager::ClearSlot(int slot)
@@ -112,6 +116,7 @@ void FakeClientManager::ReleaseSlot(int slot)
 {
     std::lock_guard<std::mutex> g(m_mutex);
     ClearSlot(slot);
+    m_managedSlots.fetch_and(~(uint64_t{ 1 } << slot), std::memory_order_release);
 }
 
 void FakeClientManager::ReleaseAll()
@@ -119,14 +124,16 @@ void FakeClientManager::ReleaseAll()
     std::lock_guard<std::mutex> g(m_mutex);
     for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
         ClearSlot(slot);
+    m_managedSlots.store(0, std::memory_order_release);
 }
 
 void FakeClientManager::OnTick()
 {
     std::lock_guard<std::mutex> g(m_mutex);
-    for (auto& s : m_slots)
+    if (!m_fakePingEnabled) return;
+    for (auto slots = m_managedSlots.load(std::memory_order_relaxed); slots; slots &= slots - 1)
     {
-        if (!s.snapshot.managed || !m_fakePingEnabled) continue;
+        auto& s = m_slots[std::countr_zero(slots)];
         s.display.RecordSample(s.jitter.NextSample());
         const int produced = s.display.MaybeProduce();
         if (produced >= 0) s.snapshot.ping = produced;
@@ -135,8 +142,7 @@ void FakeClientManager::OnTick()
 
 bool FakeClientManager::IsManaged(int slot) const
 {
-    std::lock_guard<std::mutex> g(m_mutex);
-    return m_slots[slot].snapshot.managed != 0;
+    return (m_managedSlots.load(std::memory_order_acquire) & (uint64_t{ 1 } << slot)) != 0;
 }
 
 uint64_t FakeClientManager::GetSyntheticSid(int slot) const

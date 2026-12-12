@@ -102,13 +102,6 @@ void ResolveUtilRemoveAndEntSys(const nlohmann::json& gamedata, const cs2_sdk::m
 
 namespace {
 
-// Read a pointer; clear output on failure.
-bool SafeReadPointer(const void* address, void** output)
-{
-    *output = nullptr;
-    return cs2_sdk::memory::Read(address, 0, *output);
-}
-
 // Use one guarded read in the common case. A valid short string can end just before an unreadable page.
 bool SafeReadString(const void* address, char* output, size_t capacity)
 {
@@ -145,15 +138,12 @@ void* ResolveEntityInstance(int entityIndex, char* classnameOut, size_t classnam
     }
 
     void* entitySystem = nullptr;
-    if (!SafeReadPointer(g_entitySystemGlobal, &entitySystem) || !entitySystem)
-    {
-        return nullptr;
-    }
+    if (!cs2_sdk::memory::Read(g_entitySystemGlobal, 0, entitySystem) || !entitySystem) return nullptr;
 
     void* chunk = nullptr;
     const void* chunkSlot = reinterpret_cast<unsigned char*>(entitySystem) + offsets::g_entitySystemIdentityChunksOffset +
                             ((entityIndex / offsets::kEntListChunkSize) * sizeof(void*));
-    if (!SafeReadPointer(chunkSlot, &chunk) || !chunk) return nullptr;
+    if (!cs2_sdk::memory::Read(chunkSlot, 0, chunk) || !chunk) return nullptr;
 
     unsigned char* identity =
         reinterpret_cast<unsigned char*>(chunk) + ((entityIndex % offsets::kEntListChunkSize) * offsets::g_entityIdentitySize);
@@ -163,11 +153,7 @@ void* ResolveEntityInstance(int entityIndex, char* classnameOut, size_t classnam
     }
 
     void* instance = nullptr;
-    if (!SafeReadPointer(identity + offsets::g_entityIdentityInstanceOffset, &instance) || !instance)
-    {
-        return nullptr;
-    }
-    return instance;
+    return cs2_sdk::memory::Read(identity, offsets::g_entityIdentityInstanceOffset, instance) ? instance : nullptr;
 }
 
 bool IsEntityBeingDeleted(void* instance)
@@ -197,25 +183,33 @@ bool RemoveEntity(void* instance)
     return true;
 }
 
-PawnRef ResolveClientPawn(void* client)
+bool MatchesLiveHandle(void* instance, uint32_t handle)
 {
-    if (!client || offsets::g_botPawnHandleOffset < 0) return {};
+    return !IsEntityBeingDeleted(instance) &&
+           static_cast<uint32_t>(static_cast<CEntityInstance*>(instance)->GetRefEHandle().ToInt()) == handle;
+}
 
-    const int entityIndex = *reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(client) + ssc::g_entityIndexOffset);
+void* ResolveClientController(const void* client)
+{
+    if (!client) return nullptr;
+    const int entityIndex = *reinterpret_cast<const int*>(static_cast<const unsigned char*>(client) + ssc::g_entityIndexOffset);
     char className[64];
     void* controller = ResolveEntityInstance(entityIndex, className, sizeof(className));
-    if (!controller || std::strcmp(className, "cs_player_controller") != 0 || IsEntityBeingDeleted(controller))
-    {
-        return {};
-    }
+    return std::strcmp(className, "cs_player_controller") == 0 ? controller : nullptr;
+}
+
+PawnRef ResolveClientPawn(void* client)
+{
+    if (offsets::g_botPawnHandleOffset < 0) return {};
+    void* controller = ResolveClientController(client);
+    if (IsEntityBeingDeleted(controller)) return {};
 
     const uint32_t pawnHandle =
         *reinterpret_cast<const uint32_t*>(static_cast<const unsigned char*>(controller) + offsets::g_botPawnHandleOffset);
     if (pawnHandle == 0xFFFFFFFF) return {};
     const int pawnIndex = CEntityHandle(pawnHandle).GetEntryIndex();
     void* pawn = ResolveEntityInstance(pawnIndex, nullptr, 0);
-    if (!pawn || IsEntityBeingDeleted(pawn)) return {};
-    if (static_cast<uint32_t>(reinterpret_cast<CEntityInstance*>(pawn)->GetRefEHandle().ToInt()) != pawnHandle) return {};
+    if (!MatchesLiveHandle(pawn, pawnHandle)) return {};
 
     return { pawn, pawnHandle };
 }

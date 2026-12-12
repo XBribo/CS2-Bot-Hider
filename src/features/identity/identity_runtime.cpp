@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <entity2/entityinstance.h>
@@ -30,24 +29,14 @@ namespace cs2bh {
 namespace {
 
 // Check whether a client references the controller.
-bool IsControllerReferencedByClient(void* controller, uint16_t* userIdOut)
+bool IsControllerReferencedByClient(void* controller, uint16_t& userId)
 {
     for (int slot = 0; slot < bridge::kMaxSlots; ++slot)
     {
         void* client = entity_access::ResolveClientBySlot(slot);
-        if (!client) continue;
-        const int entityIndex = *reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(client) + ssc::g_entityIndexOffset);
-        char className[64];
-        void* current = entity_access::ResolveEntityInstance(entityIndex, className, sizeof(className));
-        if (current != controller || std::strcmp(className, "cs_player_controller") != 0)
-        {
-            continue;
-        }
+        if (entity_access::ResolveClientController(client) != controller) continue;
 
-        if (userIdOut)
-        {
-            *userIdOut = *reinterpret_cast<uint16_t*>(reinterpret_cast<unsigned char*>(client) + ssc::g_userIdOffset);
-        }
+        userId = *reinterpret_cast<uint16_t*>(reinterpret_cast<unsigned char*>(client) + ssc::g_userIdOffset);
         return true;
     }
     return false;
@@ -64,14 +53,7 @@ bool IsManagedBotController(void* controller)
     {
         if (!Manager().IsManaged(slot)) continue;
         void* client = entity_access::ResolveClientBySlot(slot);
-        if (!client) continue;
-        const int entityIndex = *reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(client) + ssc::g_entityIndexOffset);
-        char className[64];
-        void* resolved = entity_access::ResolveEntityInstance(entityIndex, className, sizeof(className));
-        if (resolved != controller || std::strcmp(className, "cs_player_controller") != 0 || entity_access::IsEntityBeingDeleted(resolved))
-        {
-            continue;
-        }
+        if (entity_access::ResolveClientController(client) != controller || entity_access::IsEntityBeingDeleted(controller)) continue;
 
         return !ssc::IsHltv(client);
     }
@@ -103,16 +85,7 @@ void RestoreBotFlagOverride(const std::vector<entity_access::PawnRef>& pawns)
     {
         const int pawnIndex = CEntityHandle(pawn.handle).GetEntryIndex();
         void* currentPawn = entity_access::ResolveEntityInstance(pawnIndex, nullptr, 0);
-        if (currentPawn != pawn.instance || entity_access::IsEntityBeingDeleted(currentPawn))
-        {
-            continue;
-        }
-
-        auto* currentEntity = reinterpret_cast<CEntityInstance*>(currentPawn);
-        if (std::cmp_not_equal(static_cast<uint32_t>(currentEntity->GetRefEHandle().ToInt()), pawn.handle))
-        {
-            continue;
-        }
+        if (currentPawn != pawn.instance || !entity_access::MatchesLiveHandle(currentPawn, pawn.handle)) continue;
 
         auto* flags = reinterpret_cast<uint32_t*>(reinterpret_cast<unsigned char*>(currentPawn) + offsets::g_baseEntityFlagsOffset);
         *flags |= offsets::kEntityFlagBot;
@@ -138,7 +111,7 @@ void ApplyManagedDisguise(bool disguised)
         {
             ssc::SetFakePlayer(client);
         }
-        SetControllerFakeClientFlag(slot, !disguised);
+        SetControllerFakeClientFlag(client, !disguised);
         const uint64_t steamId = Manager().GetSyntheticSid(slot);
         if (steamId != 0) ssc::WriteSteamId(client, steamId);
         entity_access::RefreshClientUserInfo(slot);
@@ -181,18 +154,10 @@ SteamIdAvailability CheckSteamIdAvailability(int slot, uint64_t steamId)
 }
 
 // Sync the controller's fake-client bit.
-bool SetControllerFakeClientFlag(int slot, bool fakeClient)
+void SetControllerFakeClientFlag(void* client, bool fakeClient)
 {
-    void* client = entity_access::ResolveClientBySlot(slot);
-    if (!client) return false;
-
-    const int entityIndex = *reinterpret_cast<int*>(reinterpret_cast<unsigned char*>(client) + ssc::g_entityIndexOffset);
-    char className[64];
-    void* controller = entity_access::ResolveEntityInstance(entityIndex, className, sizeof(className));
-    if (!controller || std::strcmp(className, "cs_player_controller") != 0)
-    {
-        return false;
-    }
+    void* controller = entity_access::ResolveClientController(client);
+    if (!controller) return;
 
     auto* flags = reinterpret_cast<uint32_t*>(reinterpret_cast<unsigned char*>(controller) + offsets::g_baseEntityFlagsOffset);
     const uint32_t before = *flags;
@@ -203,7 +168,13 @@ bool SetControllerFakeClientFlag(int slot, bool fakeClient)
     {
         entity_access::MarkEntityFieldChanged(controller, static_cast<uint32_t>(offsets::g_baseEntityFlagsOffset));
     }
-    return true;
+}
+
+void RestoreClientIdentity(void* client)
+{
+    ssc::SetFakePlayer(client);
+    SetControllerFakeClientFlag(client, true);
+    ssc::WriteSteamId(client, 0);
 }
 
 // Restore bot identity before teardown.
@@ -216,9 +187,7 @@ int RestoreManagedClientsForEngineTeardown()
         void* client = entity_access::ResolveClientBySlot(slot);
         if (!client) continue;
 
-        ssc::SetFakePlayer(client);
-        SetControllerFakeClientFlag(slot, true);
-        ssc::WriteSteamId(client, 0);
+        RestoreClientIdentity(client);
         ++restored;
     }
     return restored;
@@ -277,15 +246,14 @@ void DrainPendingControllerRemovals()
         char className[64];
         void* current = entity_access::ResolveEntityInstance(entityIndex, className, sizeof(className));
         if (current != item->controller || std::strcmp(className, "cs_player_controller") != 0 ||
-            entity_access::IsEntityBeingDeleted(current) ||
-            std::cmp_not_equal(static_cast<uint32_t>(reinterpret_cast<CEntityInstance*>(current)->GetRefEHandle().ToInt()), item->handle))
+            !entity_access::MatchesLiveHandle(current, item->handle))
         {
             item = pending.erase(item);
             continue;
         }
 
         uint16_t currentUserId = 0;
-        if (IsControllerReferencedByClient(current, &currentUserId))
+        if (IsControllerReferencedByClient(current, currentUserId))
         {
             if (currentUserId != item->userId)
             {

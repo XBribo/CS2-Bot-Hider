@@ -22,7 +22,9 @@ SteamIdAvailability CheckSteamIdAvailability(int slot, uint64_t steamId);
 bool CollectOccupiedSteamIds(int slot, std::unordered_set<uint64_t>& occupied);
 
 // Sync the controller's fake-client bit.
-bool SetControllerFakeClientFlag(int slot, bool fakeClient);
+void SetControllerFakeClientFlag(void* client, bool fakeClient);
+
+void RestoreClientIdentity(void* client);
 
 // Restore bot identity before teardown.
 int RestoreManagedClientsForEngineTeardown();

@@ -273,7 +273,7 @@ bool HiderPlugin::ApplySteamIdCommand(int slot, uint64_t steamId)
     if (IsDisguiseEnabled())
     {
         ssc::ClearFakePlayer(client);
-        identity_runtime::SetControllerFakeClientFlag(slot, false);
+        identity_runtime::SetControllerFakeClientFlag(client, false);
     }
     ssc::WriteSteamId(client, steamId);
     Manager().SetSyntheticSid(slot, steamId);

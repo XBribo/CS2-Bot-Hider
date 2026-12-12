@@ -4,6 +4,7 @@
 #include "ping_display.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -82,6 +83,9 @@ class FakeClientManager
     void ClearSlot(int slot);
 
     mutable std::mutex m_mutex;
+    // Publish membership without locking readers or exposing mutable slot data.
+    static_assert(bridge::kMaxSlots <= 64);
+    std::atomic<uint64_t> m_managedSlots{ 0 };
     std::array<ManagedSlot, bridge::kMaxSlots> m_slots{};
     std::array<bridge::Signature, bridge::kMaxSigs> m_signatures{};
     uint64_t m_rngState = 0;

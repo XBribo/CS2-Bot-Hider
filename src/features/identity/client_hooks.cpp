@@ -92,7 +92,7 @@ bool HiderPlugin::AdoptClient(int index, void* client, const char* name)
     if (IsDisguiseEnabled())
     {
         ssc::ClearFakePlayer(client);
-        identity_runtime::SetControllerFakeClientFlag(index, identity_hooks::PopulationTransactionActive());
+        identity_runtime::SetControllerFakeClientFlag(client, identity_hooks::PopulationTransactionActive());
     }
 
     return true;
@@ -142,9 +142,7 @@ KHook::Return<void> HiderPlugin::HookClientPutInServerPost(IServerGameClients*,
     {
         BH_LOG_WARN("bot identity released slot=%d: %s", index,
                     availability == identity_runtime::SteamIdAvailability::InUse ? "SteamID already in use" : "availability check failed");
-        ssc::SetFakePlayer(client);
-        identity_runtime::SetControllerFakeClientFlag(index, true);
-        ssc::WriteSteamId(client, 0);
+        identity_runtime::RestoreClientIdentity(client);
         entity_access::RefreshClientUserInfo(index);
         identity_state::ReleaseSlot(index);
         return { KHook::Action::Ignore };
@@ -153,7 +151,7 @@ KHook::Return<void> HiderPlugin::HookClientPutInServerPost(IServerGameClients*,
     if (IsDisguiseEnabled())
     {
         ssc::ClearFakePlayer(client);
-        identity_runtime::SetControllerFakeClientFlag(index, identity_hooks::PopulationTransactionActive());
+        identity_runtime::SetControllerFakeClientFlag(client, identity_hooks::PopulationTransactionActive());
     }
     ssc::WriteSteamId(client, desiredSteamId);
 
@@ -204,9 +202,7 @@ KHook::Return<void> HiderPlugin::HookClientDisconnectPre( // NOLINT(readability-
     void* client = entity_access::ResolveClientBySlot(index);
     if (client)
     {
-        ssc::SetFakePlayer(client);
-        identity_runtime::SetControllerFakeClientFlag(index, true);
-        ssc::WriteSteamId(client, 0);
+        identity_runtime::RestoreClientIdentity(client);
         if (IsTargetedClientRemovalReason(reason))
         {
             identity_runtime::QueueControllerRemovalForClient(client, index);

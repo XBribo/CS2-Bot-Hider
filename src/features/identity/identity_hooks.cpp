@@ -20,7 +20,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <entity2/entityinstance.h>
@@ -56,12 +55,6 @@ struct BotIdentitySnapshot
     uint32_t controllerFlags = 0;
     uint32_t controllerFlagsMask = 0;
 };
-
-bool IsValidController(void* controller, const char* className, uint32_t handle)
-{
-    return std::strcmp(className, "cs_player_controller") == 0 && !entity_access::IsEntityBeingDeleted(controller) &&
-           std::cmp_equal(static_cast<uint32_t>(reinterpret_cast<CEntityInstance*>(controller)->GetRefEHandle().ToInt()), handle);
-}
 
 class ScopedBotIdentityRestore
 {
@@ -129,10 +122,9 @@ class ScopedBotIdentityRestore
             auto* flags =
                 reinterpret_cast<uint32_t*>(reinterpret_cast<unsigned char*>(snapshot.controller) + offsets::g_baseEntityFlagsOffset);
             snapshot.controllerFlags = *flags;
-            const uint32_t before = *flags;
             *flags |= offsets::kEntityFlagFakeClient;
-            snapshot.controllerFlagsMask = before ^ *flags;
-            if (*flags != before && m_markNetworkChanges)
+            snapshot.controllerFlagsMask = snapshot.controllerFlags ^ *flags;
+            if (snapshot.controllerFlagsMask && m_markNetworkChanges)
             {
                 entity_access::MarkEntityFieldChanged(snapshot.controller, static_cast<uint32_t>(offsets::g_baseEntityFlagsOffset));
             }
@@ -167,10 +159,8 @@ class ScopedBotIdentityRestore
             if (snapshot.fakePlayer != 1) raw[ssc::g_fakePlayerOffset] = snapshot.fakePlayer;
 
             if (!snapshot.controller) continue;
-            const int entityIndex = *reinterpret_cast<int*>(raw + ssc::g_entityIndexOffset);
-            char className[64];
-            void* controller = entity_access::ResolveEntityInstance(entityIndex, className, sizeof(className));
-            if (controller != snapshot.controller || !IsValidController(controller, className, snapshot.handle))
+            void* controller = entity_access::ResolveClientController(currentClient);
+            if (controller != snapshot.controller || !entity_access::MatchesLiveHandle(controller, snapshot.handle))
             {
                 BH_LOG_WARN("identity restore skipped slot=%d userid=%u: controller rebound", snapshot.slot,
                             static_cast<unsigned int>(snapshot.userId));

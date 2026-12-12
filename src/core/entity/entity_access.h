@@ -30,6 +30,12 @@ bool RemoveEntity(void* instance);
 // Resolve the client's lifetime-matched pawn.
 PawnRef ResolveClientPawn(void* client);
 
+// Match the controller class. Teardown callers may still need a deleting controller.
+void* ResolveClientController(const void* client);
+
+// Check both deletion state and the full entity handle, including its serial.
+bool MatchesLiveHandle(void* instance, uint32_t handle);
+
 // Resolve a server-side client by slot.
 void* ResolveClientBySlot(int slot);
 
